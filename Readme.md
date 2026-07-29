@@ -107,7 +107,7 @@ pip install -r requirements.txt
 python -m app.seed            # one-time: creates tables + seed data
 uvicorn app.main:app --reload --port 8000
 ```
-API docs available at `http://localhost:8000/docs`
+API docs available at `http://localhost:8001/docs`
 
 ### 5. Run the frontend
 ```bash
@@ -183,7 +183,7 @@ This is a solo learning/portfolio project built to practice full-stack developme
 ## 📧 Contact
 
 Linkedin - https://www.linkedin.com/in/shivangini-gupta-igdtuw/
-GitHub - https://github.com/Shivangini-coder
-E-mail - shivangini2006@gmail.com
+Github - https://github.com/Shivangini-coder
+Email - shivangini2006@gmail.com
 
 Feel free to reach out if you have questions about the project or want to discuss the implementation.
