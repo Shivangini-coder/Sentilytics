@@ -1,0 +1,22 @@
+# --- Python / backend ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+venv/
+.venv/
+.env
+
+# --- Node / frontend ---
+node_modules/
+frontend/dist/
+frontend/.vite/
+npm-debug.log*
+
+# --- Editors / OS ---
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# --- Do not ignore the model file — it must ship with the repo ---
+!backend/model/tweeteval_pipeline.joblib

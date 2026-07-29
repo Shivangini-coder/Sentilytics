@@ -1,0 +1,41 @@
+# --- Web framework ---
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+
+# --- Database ---
+sqlalchemy==2.0.36
+psycopg2-binary==2.9.10
+
+# --- Validation / settings ---
+pydantic==2.10.4
+pydantic-settings==2.7.0
+
+# --- Auth ---
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4
+bcrypt==4.0.1
+python-multipart==0.0.20
+
+# --- ML: scikit-learn is pinned to the EXACT version
+#     tweeteval_pipeline.joblib was trained with (confirmed by loading
+#     the file directly and reading its InconsistentVersionWarning:
+#     every step reports "from version 1.6.1"). That exact pin is what
+#     avoids InconsistentVersionWarning or subtly different prediction
+#     behavior, and it does NOT need to change for Python 3.13 —
+#     scikit-learn 1.6.1 already ships cp313 wheels (incl. Windows),
+#     released Jan 10, 2025, well before this pin was written.
+#
+#     numpy==1.26.4 and scipy==1.13.1 are what actually break on
+#     Python 3.13: both predate Python 3.13 entirely (released Feb
+#     2024 and May 2024), so no wheel for cp313 exists — that's the
+#     literal cause of the pip failure. Bumped to the first stable
+#     releases of each with confirmed Windows cp313 wheels. This does
+#     NOT reintroduce the version-mismatch problem: scikit-learn
+#     itself is unpinned above from numpy/scipy's version (it only
+#     requires a *minimum*), and scikit-learn 1.6.1 was built to fully
+#     support numpy 2.x — the InconsistentVersionWarning is tied
+#     specifically to the scikit-learn version, not numpy/scipy. ---
+scikit-learn==1.6.1
+joblib==1.4.2
+numpy==2.1.3
+scipy==1.14.1
