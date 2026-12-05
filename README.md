@@ -34,15 +34,30 @@ Sentilytics is a full-stack web application built for *Syntexa*, a consumer elec
 
 ## 🧠 Machine Learning Pipeline
 
-Reviews are scored **Positive / Negative with a confidence score** using a trained pipeline:
+Reviews are scored **Positive / Negative with a confidence score** by one saved scikit-learn pipeline (`backend/model/sentiment_pipeline_v2.joblib`), trained on TweetEval:
 
 ```
-Raw review text → TF-IDF Vectorizer → Calibrated LinearSVC → (label, confidence)
+Raw review text
+  → negation-aware cleaning   (app/ml/text_preprocessing.py)
+  → TF-IDF: word 1–2 grams + char 2–5 grams
+  → LinearSVC (class_weight="balanced"), calibrated
+  → (label, confidence)
 ```
 
-- **TF-IDF** converts review text into a sparse bag-of-words representation.
-- **CalibratedClassifierCV** wraps a `LinearSVC` to produce genuine probability estimates (`predict_proba`), since a raw linear SVM only outputs a decision score — calibration is what makes the dashboard's confidence scores and the "50% negative" alert threshold meaningful.
-- The model is **loaded once at server startup** (not per-request) for efficiency, and is never retrained inside the app — every prediction comes from the exact pipeline uploaded to the project.
+- **Negation-aware preprocessing (v2).** The v1 model removed NLTK stopwords, a list that includes `not`, `no`, `don't`, `very` and `but`. As a result, *"this product is good"* and *"this product is not good"* both became `product good` and got the same prediction. v2 keeps negations and intensifiers, expands contractions (`don't` → `do not`) and marks negation scope (`not good` → `not neg_good`, until the next punctuation mark or "but"), so the model sees them as different features.
+- **Features:** word bigrams capture phrases ("not worth", "love it"), and character n-grams handle slang and typos ("gooood", "luv").
+- **CalibratedClassifierCV** wraps the `LinearSVC` to produce real probability estimates (`predict_proba`). A raw linear SVM only outputs a decision score, and calibration is what makes the dashboard's confidence scores and the "50% negative" alert threshold meaningful.
+- **Cleaning runs inside the saved pipeline**, so training and serving use exactly the same preprocessing (no training–serving skew).
+- The model is **loaded once at server startup** (not per request) and is never retrained inside the app.
+
+| Held-out 20% split | v1 | **v2** |
+|---|---|---|
+| Accuracy | 0.839 | **0.873** |
+| Macro-F1 | 0.803 | **0.845** |
+| Negative-class F1 | 0.718 | **0.779** |
+| Official TweetEval test set, accuracy | 0.779 | **0.823** |
+
+v1 (`tweeteval_pipeline.joblib`) is kept for rollback: set `MODEL_PATH` back to it and restart.
 
 ---
 
@@ -95,7 +110,7 @@ Fill in `backend/.env`:
 | `JWT_SECRET_KEY` | generate with `openssl rand -hex 32` |
 | `JWT_ALGORITHM` | `HS256` |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `60` |
-| `MODEL_PATH` | `model/tweeteval_pipeline.joblib` |
+| `MODEL_PATH` | `model/sentiment_pipeline_v2.joblib` |
 | `CORS_ORIGINS` | `http://localhost:5173` |
 
 ### 4. Run the backend
@@ -105,9 +120,9 @@ python -m venv venv
 source venv/bin/activate      # Windows: venv\Scripts\activate
 pip install -r requirements.txt
 python -m app.seed            # one-time: creates tables + seed data
-uvicorn app.main:app --reload --port 8000
+uvicorn app.main:app --reload --port 8001
 ```
-API docs available at `http://localhost:8001/docs`
+API docs available at `http://localhost:8001/docs`. The first start downloads NLTK's stopword list and WordNet data (a few MB), so it needs internet once.
 
 ### 5. Run the frontend
 ```bash

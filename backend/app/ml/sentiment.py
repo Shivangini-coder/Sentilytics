@@ -4,59 +4,113 @@ app/ml/sentiment.py
 
 PURPOSE
 -------
-The ONLY file in this codebase that touches the uploaded
-tweeteval_pipeline.joblib model directly. Every other part of the
+The ONLY file in this codebase that touches the sentiment model
+(sentiment_pipeline_v2.joblib) directly. Every other part of the
 backend calls the `predict_sentiment()` function defined here and
 never imports scikit-learn or joblib itself — that isolation means if
 you ever needed to swap how the model is served (e.g. move it behind
-a separate microservice), only this one file would change.
+a separate microservice), only this one file would change. Swapping
+the v1 model for v2 is an example: no router changed.
 
 RESPONSIBILITIES
 -----------------
+- Make sure the NLTK data the cleaning step needs (stopwords, WordNet)
+  is present, downloading it once if it isn't.
+- Make the cleaning module importable under the name the model file
+  expects (see "WHY THE sys.modules ALIAS" below).
 - Load the joblib pipeline ONCE, when the module is first imported
   (which happens once, at FastAPI startup — see app/main.py's
   lifespan handler, which imports this module early on purpose).
 - Expose predict_sentiment(text) -> (label, confidence), translating
-  the model's raw output (an integer class + a probability array)
-  into the domain vocabulary the rest of the app understands
-  ("positive/negative" + a single confidence float).
+  the model's raw output (a probability array) into the domain
+  vocabulary the rest of the app understands ("positive/negative" +
+  a single confidence float).
+
+THE v2 MODEL (one sklearn Pipeline, trained in the
+TweetEval_Sentiment_Pipeline_v2_Negation_Aware notebook)
+---------------------------------------------------------------------
+    raw review text
+      -> clean   FunctionTransformer(text_preprocessing.clean_batch)
+                 keeps negations, expands contractions, marks negation
+                 scope ("not good" -> "not neg_good"), maps emoticons
+      -> model   CalibratedClassifierCV(
+                     Pipeline(TF-IDF word 1-2 grams + char 2-5 grams
+                              -> LinearSVC(class_weight="balanced")))
+      -> predict_proba -> [P(negative), P(positive)]
+
+Because cleaning lives INSIDE the pipeline, training and serving use
+byte-for-byte the same preprocessing (no training–serving skew). We
+pass the raw review string straight in and never clean it ourselves.
+
+v1 (tweeteval_pipeline.joblib) is kept in backend/model/ for rollback:
+point MODEL_PATH back at it in .env and restart.
+
+WHY THE sys.modules ALIAS
+---------------------------
+joblib/pickle does not store functions' code, only a reference to
+them by module + name. The model was saved in a notebook where the
+cleaning code was a top-level module called `text_preprocessing`, so
+the file literally says "call text_preprocessing.clean_batch". Here
+that module lives at app/ml/text_preprocessing.py (its proper place in
+the package), so before loading we register it in sys.modules under
+the bare name `text_preprocessing`. That way unpickling finds it no
+matter which directory the server is started from.
 
 WHY LOAD ONCE AT STARTUP (not per-request)
 ---------------------------------------------
-The joblib file contains a fitted TfidfVectorizer (which carries a
-learned vocabulary — potentially tens of thousands of terms) and a
-CalibratedClassifierCV wrapping a LinearSVC. Deserializing that from
-disk takes measurable time and memory churn. If we reloaded it on
-every incoming review, every single customer review submission would
-pay that cost — under load this would make the API meaningfully
-slower and heavier on the server for no benefit, since the model
-object itself is read-only and perfectly safe to reuse across
-requests. Loading once and keeping the object in memory for the
-life of the process is the standard pattern for serving a scikit-learn
-model behind a web API.
-
-MODEL INTERFACE (confirmed by testing the uploaded file directly)
-----------------------------------------------------------------------
-- model.classes_ == [0, 1]
-- model.predict([text]) returns an array of 0/1 integers
-- model.predict_proba([text]) returns an array of shape (n, 2), the
-  probability of class 0 and class 1 respectively
-- Class 0 = Negative, Class 1 = Positive (verified against clearly
-  positive/negative example sentences before wiring this up)
+The pipeline holds fitted TF-IDF vocabularies (word + up to 150k
+character n-grams) and five calibrated LinearSVC models — about 18 MB
+on disk. Deserializing that on every review would make each request
+slow for no benefit, since the model is read-only and safe to reuse
+across requests. Loading once and keeping it in memory for the life of
+the process is the standard pattern for serving a scikit-learn model.
 
 DO NOT retrain, refit, or otherwise modify the model in this file —
-it is loaded exactly as uploaded and used purely for inference.
+it is loaded exactly as saved and used purely for inference.
 """
 
+import sys
 from pathlib import Path
 
 import joblib
+import nltk
 
 from app.config import settings
 
+# NLTK data used by text_preprocessing.py: the stopword list, and
+# WordNet (+ its multilingual extension) for the lemmatizer. These are
+# data files, not pip packages, so they are fetched separately — only
+# the first time the server starts on a machine; after that they are
+# found locally and nothing is downloaded.
+_NLTK_RESOURCES = {
+    "stopwords": "corpora/stopwords",
+    "wordnet": "corpora/wordnet",
+    "omw-1.4": "corpora/omw-1.4",
+}
+
+
+def _ensure_nltk_data() -> None:
+    for package, resource_path in _NLTK_RESOURCES.items():
+        try:
+            nltk.data.find(resource_path)
+        except LookupError:
+            if not nltk.download(package, quiet=True):
+                raise RuntimeError(
+                    f"Could not download NLTK data '{package}'. Connect to the "
+                    f"internet once, or run: python -m nltk.downloader {package}"
+                )
+
+
+# Must run BEFORE importing text_preprocessing: it reads the stopword
+# list at import time.
+_ensure_nltk_data()
+
+from app.ml import text_preprocessing  # noqa: E402  (needs NLTK data first)
+
+sys.modules.setdefault("text_preprocessing", text_preprocessing)
+
 # Resolve the model path relative to the backend/ directory regardless
-# of the working directory the app happens to be started from (e.g.
-# `uvicorn app.main:app` from backend/, vs. some other launcher).
+# of the working directory the app happens to be started from.
 # Path(__file__).resolve() -> .../backend/app/ml/sentiment.py
 # .parents[2] -> .../backend
 _BACKEND_DIR = Path(__file__).resolve().parents[2]
@@ -64,56 +118,67 @@ _MODEL_PATH = _BACKEND_DIR / settings.MODEL_PATH
 
 # Loaded exactly once, at import time. Because Python caches module
 # imports, every router that does `from app.ml.sentiment import
-# predict_sentiment` gets the same already-loaded `_model` object —
-# there is no re-loading happening per request.
+# predict_sentiment` gets the same already-loaded `_model` object.
 _model = joblib.load(_MODEL_PATH)
 
-# Maps the model's raw integer classes to the human-readable labels
-# stored in the database (see app/models/review.py's SentimentLabel
-# enum). Keeping this mapping in one small dict makes the "0 = which
-# label?" decision explicit and easy to double-check, rather than
-# scattered `if pred == 1` checks around the codebase.
+# Maps the model's integer classes to the labels stored in the
+# database (see app/models/review.py's SentimentLabel enum).
+# Training data: TweetEval with neutral dropped, 0 = Negative,
+# 2 -> 1 = Positive.
 _LABELS = {0: "negative", 1: "positive"}
+
+# Fail loudly at startup if someone points MODEL_PATH at a model with
+# different classes (e.g. a 3-class model with neutral) — better than
+# silently mislabelling every review.
+if [int(c) for c in _model.classes_] != list(_LABELS):
+    raise RuntimeError(
+        f"Model at {_MODEL_PATH} has classes {list(_model.classes_)}, "
+        f"expected {list(_LABELS)} (0 = negative, 1 = positive)."
+    )
 
 
 def predict_sentiment(text: str) -> tuple[str, float]:
-    """Run the uploaded model on a single review's text.
+    """Run the model on a single review's text.
 
     Parameters
     ----------
     text : str
-        The raw review text a customer submitted. The model's own
-        TfidfVectorizer step handles all necessary preprocessing
-        (tokenizing, lowercasing, etc.) — we deliberately pass the
-        raw string straight through rather than preprocessing it
-        ourselves, since re-implementing preprocessing outside the
-        pipeline risks not matching what the vectorizer was fit on.
+        The raw review text a customer submitted. The pipeline's own
+        `clean` step does all preprocessing, so the raw string is
+        passed straight through.
 
     Returns
     -------
     (label, confidence) : tuple[str, float]
         label is "positive" or "negative".
-        confidence is the model's predicted probability of that label
-        (a float between 0 and 1), taken from predict_proba() — this
-        is why the pipeline's classifier is a CalibratedClassifierCV
-        rather than a bare LinearSVC: calibration is what makes this
-        probability meaningful rather than an arbitrary score.
+        confidence is the calibrated probability of that label (a float
+        between 0.5 and 1). The classifier is wrapped in
+        CalibratedClassifierCV (Platt scaling) because a bare LinearSVC
+        only gives a distance from the decision boundary, not a
+        probability — calibration is what makes "0.92" mean "right
+        about 92% of the time".
 
     Called from
     -----------
     app/routers/reviews.py, immediately after validating an incoming
     ReviewCreate request and before saving the Review row to Postgres.
     """
-    # scikit-learn pipelines expect an iterable of documents, even for
-    # a single prediction — hence the single-element list.
-    predicted_class = _model.predict([text])[0]
+    # scikit-learn pipelines expect a list of documents, even for one.
     probabilities = _model.predict_proba([text])[0]
 
-    label = _LABELS[int(predicted_class)]
-    # The confidence we report is the probability of whichever class
-    # was actually predicted (not always "probability of positive") —
-    # so a confidently-negative review still gets reported as e.g.
-    # 0.97 confidence, not 0.03.
-    confidence = float(probabilities[int(predicted_class)])
+    # The predicted class is the more probable one — exactly what
+    # CalibratedClassifierCV.predict() does internally, so one
+    # predict_proba call gives both the label and its confidence
+    # (instead of running the whole pipeline twice).
+    predicted_class = int(probabilities.argmax())
+    label = _LABELS[predicted_class]
+    confidence = float(probabilities[predicted_class])
 
     return label, confidence
+
+
+# Warm-up: NLTK's WordNet loads lazily on first use. Doing one
+# prediction here, while the server is still starting, means that
+# first-load happens once in a single thread instead of during a real
+# request (FastAPI runs sync endpoints in a thread pool).
+predict_sentiment("warm-up")

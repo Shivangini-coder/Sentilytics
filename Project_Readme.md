@@ -6,7 +6,7 @@ Sentilytics is the official AI-powered customer review intelligence
 platform for **Syntexa**, a fictional premium consumer electronics
 brand. Customers explore Syntexa products, read authentic reviews,
 and share their own experiences. The moment a review is submitted, a
-trained sentiment analysis model (yours — `tweeteval_pipeline.joblib`)
+trained sentiment analysis model (yours — `sentiment_pipeline_v2.joblib`, the negation-aware v2)
 scores it Positive/Negative with a confidence value. The Syntexa team
 gets a live analytics dashboard built entirely from that scored data:
 overall sentiment distribution, per-product trends, word clouds, full
@@ -63,7 +63,8 @@ reviewpulse-ai/                  (project folder name — unchanged on disk)
 ├── backend/
 │   ├── requirements.txt
 │   ├── model/
-│   │   └── tweeteval_pipeline.joblib   ← your uploaded model, untouched
+│   │   ├── sentiment_pipeline_v2.joblib ← current model (negation-aware v2)
+│   │   └── tweeteval_pipeline.joblib    ← v1 model, kept for rollback
 │   └── app/
 │       ├── main.py             ← FastAPI app, startup/shutdown, routers
 │       ├── config.py           ← env-driven settings (Pydantic Settings)
@@ -84,7 +85,8 @@ reviewpulse-ai/                  (project folder name — unchanged on disk)
 │       │   ├── dependencies.py ← get_current_user, require_admin
 │       │   └── word_frequency.py ← word-cloud frequency counting
 │       ├── ml/
-│       │   └── sentiment.py    ← loads joblib once, exposes predict()
+│       │   ├── sentiment.py    ← loads joblib once, exposes predict()
+│       │   └── text_preprocessing.py ← negation-aware cleaning (runs inside the model)
 │       └── routers/
 │           ├── auth.py         ← /api/auth/register, /api/auth/login
 │           ├── products.py     ← /api/products (list/detail)
@@ -160,12 +162,12 @@ Then edit `backend/.env`:
 | `JWT_SECRET_KEY` | any long random string | used to sign JWTs — generate with `openssl rand -hex 32` |
 | `JWT_ALGORITHM` | `HS256` | leave as-is unless you have a reason to change it |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `60` | how long a login session lasts |
-| `MODEL_PATH` | `model/tweeteval_pipeline.joblib` | path is relative to `backend/` |
+| `MODEL_PATH` | `model/sentiment_pipeline_v2.joblib` | path is relative to `backend/` |
 | `CORS_ORIGINS` | `http://localhost:5173` | your React dev server URL |
 
 ## 5. Where to place your `.joblib` file
 
-It's already copied to `backend/model/tweeteval_pipeline.joblib` in this
+It's already copied to `backend/model/sentiment_pipeline_v2.joblib` in this
 generated project. If you move the project elsewhere, keep the file at
 that same relative path, or update `MODEL_PATH` in `.env` to point to
 wherever you put it.

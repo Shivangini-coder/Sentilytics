@@ -20,3 +20,4 @@ Thumbs.db
 
 # --- Do not ignore the model file — it must ship with the repo ---
 !backend/model/tweeteval_pipeline.joblib
+!backend/model/sentiment_pipeline_v2.joblib

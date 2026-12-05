@@ -55,7 +55,7 @@ class Settings(BaseSettings):
     # Filesystem path (relative to the backend/ working directory) to
     # the trained joblib pipeline. Kept configurable so the same code
     # works in dev, Docker, or CI without edits.
-    MODEL_PATH: str = "model/tweeteval_pipeline.joblib"
+    MODEL_PATH: str = "model/sentiment_pipeline_v2.joblib"
 
     # --- CORS ---
     # Raw comma-separated string from .env, e.g. "http://localhost:5173".
